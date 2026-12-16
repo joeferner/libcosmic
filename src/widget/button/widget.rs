@@ -784,7 +784,7 @@ impl State {
 /// accordingly.
 #[allow(clippy::needless_pass_by_value, clippy::too_many_arguments)]
 pub fn update<'a, Message: Clone>(
-    _id: Id,
+    id: Id,
     event: &Event,
     layout: Layout<'_>,
     cursor: mouse::Cursor,
@@ -842,7 +842,9 @@ pub fn update<'a, Message: Clone>(
             }
         }
         #[cfg(feature = "a11y")]
-        Event::A11y(_event_id, iced_accessibility::accesskit::ActionRequest { action, .. }) => {
+        Event::A11y(event_id, iced_accessibility::accesskit::ActionRequest { action, .. })
+            if iced_core::id::IdEq::eq(&id, event_id) =>
+        {
             let state = state();
             if let Some(on_press) = matches!(action, iced_accessibility::accesskit::Action::Click)
                 .then_some(on_press)
