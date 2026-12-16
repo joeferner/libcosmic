@@ -27,7 +27,7 @@ pub enum Action {
     /// Window focus changed
     Focus(iced::window::Id),
     /// Keyboard shortcuts managed by libcosmic.
-    KeyboardNav(keyboard_nav::Action),
+    KeyboardNav(iced::window::Id, keyboard_nav::Action),
     /// Requests to maximize the window.
     Maximize,
     /// Requests to minimize the window.
