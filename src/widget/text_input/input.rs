@@ -1226,6 +1226,121 @@ where
         )
     }
 
+    #[cfg(feature = "a11y")]
+    /// get the a11y nodes for the widget
+    fn a11y_nodes(
+        &self,
+        layout: Layout<'_>,
+        tree: &Tree,
+        cursor_position: mouse::Cursor,
+    ) -> iced_accessibility::A11yTree {
+        use iced_accessibility::accesskit::{
+            Action, Invalid, Node, NodeId, Rect, Role, TextPosition, TextSelection,
+        };
+        use iced_accessibility::{A11yNode, A11yTree};
+        use unicode_segmentation::UnicodeSegmentation;
+
+        let state = tree.state.downcast_ref::<State>();
+        let value = if self.manage_value {
+            &state.tracked_value
+        } else {
+            &self.value
+        };
+        // Never the real text of a password.
+        let value = if self.is_secure {
+            value.secure()
+        } else {
+            value.clone()
+        };
+        let text = value.to_string();
+
+        let Rectangle {
+            x,
+            y,
+            width,
+            height,
+        } = layout.bounds();
+        let bounds = Rect::new(x as f64, y as f64, (x + width) as f64, (y + height) as f64);
+
+        let mut node = Node::new(if self.is_secure {
+            Role::PasswordInput
+        } else {
+            Role::TextInput
+        });
+        node.set_bounds(bounds);
+        node.add_action(Action::Focus);
+        node.set_value(text.as_str());
+        if !self.placeholder.is_empty() {
+            node.set_placeholder(self.placeholder.as_ref());
+        }
+        // The placeholder is often the only name a field has.
+        let label = self.label.as_ref().unwrap_or(&self.placeholder);
+        if !label.is_empty() {
+            node.set_label(label.as_ref());
+        }
+        if let Some(description) = self.error.as_ref().or(self.helper_text.as_ref()) {
+            node.set_description(description.as_ref());
+        }
+        if self.error.is_some() {
+            node.set_invalid(Invalid::True);
+        }
+        if self.on_input.is_none() && !self.manage_value {
+            node.set_read_only();
+        }
+
+        // The text again, with where its characters are, for the caret and for
+        // reading it piece by piece.
+        let graphemes = text.graphemes(true);
+        let lengths: Result<Vec<u8>, _> = graphemes.map(|g| u8::try_from(g.len())).collect();
+        let run = lengths.ok().map(|lengths| {
+            let mut run = Node::new(Role::TextRun);
+            run.set_bounds(bounds);
+            run.set_value(text.as_str());
+            run.set_character_lengths(lengths);
+
+            let mut index = 0;
+            let mut starts = Vec::new();
+            for word in text.split_word_bounds() {
+                if !word.trim().is_empty() && index <= usize::from(u8::MAX) {
+                    starts.push(index as u8);
+                }
+                index += word.graphemes(true).count();
+            }
+            run.set_word_starts(starts);
+
+            let (anchor, focus) = match state.cursor.state(&value) {
+                cursor::State::Index(index) => (index, index),
+                cursor::State::Selection { start, end } => (start, end),
+            };
+            let position = |character_index: usize| TextPosition {
+                node: NodeId::from(iced_accessibility::A11yId::from(state.a11y_run.0.clone())),
+                character_index: character_index.min(value.len()),
+            };
+            node.set_text_selection(TextSelection {
+                anchor: position(anchor),
+                focus: position(focus),
+            });
+            A11yTree::leaf(run, state.a11y_run.0.clone())
+        });
+
+        // The icons can be buttons, such as the one that clears the field.
+        let text_layout = self.text_layout(layout);
+        let icons = self
+            .leading_icon
+            .iter()
+            .chain(&self.trailing_icon)
+            .zip(&tree.children)
+            .zip(text_layout.children().skip(1))
+            .map(|((icon, tree), layout)| {
+                icon.as_widget().a11y_nodes(layout, tree, cursor_position)
+            });
+
+        A11yTree::node_with_child_tree(
+            A11yNode::new(node, self.id.clone()),
+            A11yTree::join(run.into_iter().chain(icons)),
+        )
+    }
+
     #[inline]
     fn id(&self) -> Option<Id> {
         Some(self.id.clone())
@@ -3064,6 +3179,18 @@ pub(crate) enum DndOfferState {
 #[cfg(not(wayland_platform))]
 pub(crate) struct DndOfferState;
 
+/// The [`Id`] of the accessibility node with the text of a [`TextInput`].
+#[cfg(feature = "a11y")]
+#[derive(Debug, Clone)]
+struct A11yRun(Id);
+
+#[cfg(feature = "a11y")]
+impl Default for A11yRun {
+    fn default() -> Self {
+        Self(Id::unique())
+    }
+}
+
 /// The state of a [`TextInput`].
 #[derive(Default, Clone)]
 #[must_use]
@@ -3092,6 +3219,8 @@ pub struct State {
     clipboard_has_text: bool,
     pub(crate) menu_bar_state: crate::widget::menu::MenuBarState,
     pub(crate) pending_action: crate::widget::text_context_menu::PendingAction,
+    #[cfg(feature = "a11y")]
+    a11y_run: A11yRun,
 }
 
 impl std::fmt::Debug for State {
@@ -3188,6 +3317,8 @@ impl State {
             clipboard_has_text: false,
             menu_bar_state: crate::widget::menu::MenuBarState::default(),
             pending_action: crate::widget::text_context_menu::pending_action(),
+            #[cfg(feature = "a11y")]
+            a11y_run: A11yRun::default(),
         }
     }
 
