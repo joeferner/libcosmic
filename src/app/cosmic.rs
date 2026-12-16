@@ -23,6 +23,7 @@ use iced::Application as IcedApplication;
 use iced::event::wayland;
 use iced::time::Instant;
 use iced::{Task, theme, window};
+use iced_core::widget::operation::focusable;
 use iced_futures::event::listen_with;
 #[cfg(feature = "winit")]
 use iced_winit::SurfaceIdWrapper;
@@ -705,8 +706,8 @@ where
 
         if self.app.core().keyboard_nav {
             subscriptions.push(
-                keyboard_nav::subscription()
-                    .map(Action::KeyboardNav)
+                keyboard_nav::subscription_with_window()
+                    .map(|(window, action)| Action::KeyboardNav(window, action))
                     .map(crate::Action::Cosmic),
             );
         }
@@ -882,12 +883,16 @@ impl<T: Application> Cosmic<T> {
                 }
             }
 
-            Action::KeyboardNav(message) => match message {
+            Action::KeyboardNav(window, message) => match message {
                 keyboard_nav::Action::FocusNext => {
-                    return iced::widget::operation::focus_next().map(crate::Action::Cosmic);
+                    return iced::runtime::task::effect(iced_runtime::Action::widget(
+                        keyboard_nav::in_window(window, focusable::focus_next()),
+                    ));
                 }
                 keyboard_nav::Action::FocusPrevious => {
-                    return iced::widget::operation::focus_previous().map(crate::Action::Cosmic);
+                    return iced::runtime::task::effect(iced_runtime::Action::widget(
+                        keyboard_nav::in_window(window, focusable::focus_previous()),
+                    ));
                 }
                 keyboard_nav::Action::Escape => return self.app.on_escape(),
                 keyboard_nav::Action::Search => return self.app.on_search(),
